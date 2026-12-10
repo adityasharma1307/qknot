@@ -42,7 +42,8 @@ is archived unmodified at
 [adityasharma1307/qknot-pilot](https://github.com/adityasharma1307/qknot-pilot);
 this repository is where development continues, and has grown past a single
 semester's scope. The accompanying end-semester report is available in
-[`docs/report.pdf`](docs/report.pdf).
+[`docs/report.pdf`](docs/report.pdf); see the
+[`erratum`](docs/report-erratum.md) for a citation correction.
 
 ### Disclaimer (please read)
 
@@ -218,9 +219,9 @@ scaling with artefact size, and the entropy-source analysis.
 
 Two numbers worth knowing, both measured:
 
-**Hashing dominates.** The signature cost is flat at ~19 ms regardless of
-artefact size, while the digest grows linearly. At 338 MB/s a 7 GB model takes
-21 s to hash against 19 ms to sign — the post-quantum signature is **0.09% of
+**Hashing dominates.** The signature cost is flat at 34-36 ms regardless of
+artefact size, while the digest grows linearly. At 468 MB/s a 7 GB model takes
+15.3 s to hash against 36 ms to sign — the post-quantum signature is **0.235% of
 the total**, and that share *falls* as models grow.
 
 **The Ed25519 half is nearly free.** The hybrid costs 21.2 ms more than Ed25519
@@ -234,9 +235,10 @@ straight migration.
 [`notebooks/qknot_demo.ipynb`](notebooks/qknot_demo.ipynb) signs
 `openai/privacy-filter` — one of the signed repositories found in the audit
 below, currently carrying an ECDSA P-256 Sigstore signature — then attacks
-the result seven ways: artefact tampering, unsigned additions to an excluded
-directory, signature stripping (with and without rewriting the declared
-suite), metadata forgery, verification from 2031, and artefact substitution.
+the result five ways: artefact tampering, unsigned additions to an excluded
+directory, signature stripping (stripping the ML-DSA signature alone is
+rejected in STRICT mode and accepted with warnings in CLASSICAL mode),
+metadata forgery, and verification from 2031.
 
 Runs in Colab with no API keys and no hardware; falls back cleanly and says so
 when the network is unavailable. Regenerate with

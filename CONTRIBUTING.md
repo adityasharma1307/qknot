@@ -21,7 +21,7 @@ is liboqs ML-DSA; `register` is OIDC + TUF; `analysis` is notebooks.
 ## Running the checks
 
 ```bash
-python -m pytest              # ~1256 pass offline; 57 skip (need network or a fixture)
+python -m pytest              # 1272 of 1329 pass offline; 57 skip (need network or a fixture)
 ruff check src/ tests/ scripts/
 mypy src/qknot/signing         # strict=true on signing/; looser on audit/ and cli.py, see pyproject.toml
 ```
