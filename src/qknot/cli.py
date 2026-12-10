@@ -41,13 +41,31 @@ import typer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
 from rich.table import Table
+from typer.core import TyperGroup
 
 # Audit imports stay inside the commands that need them so `qknot sign` loads
 # without huggingface_hub / pydantic / tenacity.
 if TYPE_CHECKING:
     from .audit.model import QLabel
 
+class _AuditGuardGroup(TyperGroup):
+    """Run the qknot[audit] check before typer parses an audit command.
+
+    Newer typer imports pydantic while parsing options, which is before any
+    command body (and so before its _require_audit() call) runs. Checking in
+    parse_args, ahead of that, keeps the install hint and exit code 2 even
+    when the extra is absent.
+    """
+
+    def parse_args(self, ctx, args):  # type: ignore[no-untyped-def]
+        first = next((a for a in args if not a.startswith("-")), None)
+        if first in _AUDIT_COMMANDS:
+            _require_audit()
+        return super().parse_args(ctx, args)
+
+
 app = typer.Typer(
+    cls=_AuditGuardGroup,
     help=(
         "QKnot: hybrid post-quantum signing and identity registration for "
         "software supply chains.\n\n"
@@ -68,6 +86,7 @@ app = typer.Typer(
 console = Console()
 
 _AUDIT_EXTRA_PACKAGES = ("huggingface_hub", "pydantic", "tenacity")
+_AUDIT_COMMANDS = frozenset({"scan", "scan-ids", "audit-npm", "audit-pypi", "summarise"})
 
 
 def _require_audit() -> None:

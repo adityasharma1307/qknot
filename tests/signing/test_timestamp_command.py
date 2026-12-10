@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from qknot.cli import app
 from qknot.signing.transparency import (
     TimestampToken,
+    TimestampUnavailableError,
     attach_timestamp,
     bundle_signature_message,
     request_timestamp,
@@ -80,7 +81,12 @@ def test_a_live_tsa_grants_a_timestamp_that_verifies():
     from cryptography.hazmat.primitives.serialization import Encoding
 
     message = b"qknot-live-s4"
-    token = request_timestamp(message, "http://tsa.swisssign.net", timeout=30)
+    try:
+        token = request_timestamp(message, "http://tsa.swisssign.net", timeout=30)
+    except TimestampUnavailableError as exc:
+        # Only "could not obtain a timestamp" skips. A bad or forged one is a
+        # TimestampError and still fails below.
+        pytest.skip(f"public TSA unavailable: {exc}")
     response = rfc3161_client.decode_timestamp_response(token.der)
     certs = [x509.load_der_x509_certificate(der)
              for der in response.signed_data.certificates]

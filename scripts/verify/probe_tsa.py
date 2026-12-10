@@ -33,6 +33,7 @@ output is meant to be read and used to set `DEFAULT_TSA_URLS`.
 """
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -88,7 +89,13 @@ def probe(url: str, timeout: float = 15.0) -> tuple[str, str]:
     return "OK", f"{stamped.isoformat()}  ({len(token.der)} bytes)"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    # Parse arguments first so --help never makes a network request.
+    argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    ).parse_args(argv)
+
     print(f"Probing {len(CANDIDATES)} timestamp authorities.\n")
     usable: list[str] = []
 
