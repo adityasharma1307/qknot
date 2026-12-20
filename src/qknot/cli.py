@@ -832,6 +832,19 @@ def _load_revocation_statements(path: Path) -> dict[str, dict[str, str]]:
     return _from_obj(json.loads(path.read_text(encoding="utf-8")))
 
 
+def _print_headline(report: dict, verified_headline: str) -> None:
+    """Print the verdict line. A partial result never gets the VERIFIED line:
+    classical/pqc mode checked fewer algorithms than the signed binding
+    declares. Exit code is unchanged (0) either way."""
+    if report.get("status") == "partial":
+        console.print("[bold yellow]PARTIAL[/bold yellow]")
+        console.print(f"  [yellow]{report['summary']}")
+        console.print(f"  declared, not checked: "
+                      f"{report['algorithms_declared_not_checked']}")
+        return
+    console.print(f"[bold green]{verified_headline}[/bold green]")
+
+
 def _verify_with_registration(
     target: Path, artefact: Any, registration: Path,
     fulcio_roots: Path | None, log_key: Path | None,
@@ -924,7 +937,7 @@ def _verify_with_registration(
 
     report = verdict.artefact_report
     basis_colour = "green" if verdict.basis.value == "direct" else "yellow"
-    console.print("[bold green]VERIFIED AND ATTRIBUTED[/bold green]")
+    _print_headline(report, "VERIFIED AND ATTRIBUTED")
     console.print(f"  signed by         : [bold]{verdict.identity}[/bold] "
                   f"(via {verdict.issuer})")
     console.print(f"  key               : {verdict.pqc_algorithm}, vouched for "
@@ -1139,7 +1152,7 @@ def verify_artefact(
         console.print(str(exc))
         raise typer.Exit(1) from None
 
-    console.print("[bold green]VERIFIED[/bold green]")
+    _print_headline(report, "VERIFIED")
     console.print(
         "  identity          : not checked (integrity only, not signer identity)"
     )

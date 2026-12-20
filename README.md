@@ -82,7 +82,7 @@ one leaves the other attesting to its absence.
 |---|---|
 | **Default suite** | Ed25519 + ML-DSA-87 (CNSA 2.0; -44/-65 selectable) |
 | **Digest** | SHA3-256, with SHA-256 alongside for OMS conformance |
-| **Format** | OMS v1.0-compatible Sigstore bundle, validated against the published schemas |
+| **Format** | OMS v1.0-compatible Sigstore bundle, validated against the published schemas. Stock `model_signing` verifies ECDSA P-256 suites (`--suite ecdsa-p256+ml-dsa-87`) at the default digest, with classical assurance only; it cannot verify the default Ed25519 suite. See [docs/OMS-COMPATIBILITY.md](docs/OMS-COMPATIBILITY.md) |
 | **Entropy** | Sources mixed, never chosen between; quantum origin attested, never assumed; falls back cleanly when unreachable (demonstrated on this repo's own release, below) |
 | **Signed** | DSSE PAE over the whole statement — attestation and metadata included |
 | **Conformance** | 180 NIST ACVP FIPS 204 vectors, byte-exact, run offline on every test invocation |
@@ -226,9 +226,11 @@ the total**, and that share *falls* as models grow.
 
 **The Ed25519 half is nearly free.** The hybrid costs 21.2 ms more than Ed25519
 alone, but only **0.28 ms more than ML-DSA alone**. Once you are paying for a
-post-quantum signature, backward compatibility with every verifier that exists
-today costs almost nothing — which is the practical argument for a hybrid over a
-straight migration.
+post-quantum signature, the Ed25519 half, and with it compatibility with
+classical verifiers that support Ed25519, costs almost nothing — which is the practical argument for a hybrid over a
+straight migration. Stock `model_signing` is an exception: it cannot verify the
+default Ed25519 suite, and accepts qknot's ECDSA P-256 suites instead (see
+[docs/OMS-COMPATIBILITY.md](docs/OMS-COMPATIBILITY.md)).
 
 ### Run it end to end
 
@@ -237,7 +239,8 @@ straight migration.
 below, currently carrying an ECDSA P-256 Sigstore signature — then attacks
 the result five ways: artefact tampering, unsigned additions to an excluded
 directory, signature stripping (stripping the ML-DSA signature alone is
-rejected in STRICT mode and accepted with warnings in CLASSICAL mode),
+rejected in STRICT mode; CLASSICAL mode accepts it with warnings and labels
+the result PARTIAL, not VERIFIED),
 metadata forgery, and verification from 2031.
 
 Runs in Colab with no API keys and no hardware; falls back cleanly and says so

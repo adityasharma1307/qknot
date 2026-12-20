@@ -57,6 +57,17 @@ classical signature attesting that two algorithms were present; editing the
 declared suite to match changes the binding and invalidates what remains.
 See `src/qknot/signing/combiner.py`.
 
+Only STRICT mode (the default) enforces the binding. CLASSICAL and PQC modes
+check one family of signatures and cannot detect stripping. When the signed
+binding declares an algorithm the chosen mode does not check, the report keeps
+`verified: true` and exit code 0 but sets `status: "partial"`, a `summary`
+(e.g. "classical signature valid, binding not enforced, PQ signature not
+checked") and `algorithms_declared_not_checked`; the CLI prints PARTIAL instead
+of VERIFIED. This is decided from the signed binding, not from the signatures
+present, so a stripped partner is still reported. Stock OMS verifiers such as
+`model_signing` check only `signatures[0]` and give classical assurance only;
+see docs/OMS-COMPATIBILITY.md.
+
 **Future quantum forgery.** Ed25519 falls to Shor. ML-DSA rests on
 Module-LWE, for which no efficient quantum algorithm is known. Because the
 combiner prevents stripping, an artefact remains protected by the ML-DSA

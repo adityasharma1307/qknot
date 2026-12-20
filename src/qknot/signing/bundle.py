@@ -43,14 +43,17 @@ invalidate a genuine signature.
 
 BACKWARD COMPATIBILITY
 ======================
-An unmodified OMS verifier reads this bundle, validates it, finds the Ed25519
-signature it understands, and ignores the rest. It gets exactly the protection
-it would have had anyway. A QKnot-aware verifier additionally checks the ML-DSA
-signature and enforces the binding. Nothing is forked.
+An unmodified OMS verifier (model_signing key mode) checks signatures[0] only,
+which is the classical signature, and ignores the rest: classical assurance
+only, and it cannot detect a stripped ML-DSA signature. It handles NIST EC keys
+only, so this works for ECDSA P-256 suites at the default sha3-256 digest, not
+for the default Ed25519 suite. A QKnot-aware verifier additionally checks the
+ML-DSA signature and enforces the binding. Exact scope: docs/OMS-COMPATIBILITY.md.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from typing import Any
 
@@ -70,23 +73,75 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def oms_root_digest(resources: list[dict[str, Any]]) -> str:
+    """The OMS subject root: SHA-256 over the raw bytes of each resource's
+    sha256 digest, in the order the resources appear in the predicate."""
+    h = hashlib.sha256()
+    for resource in resources:
+        h.update(bytes.fromhex(resource["digest"]))
+    return h.hexdigest()
+
+
+def _oms_resources(
+    signed: SignedArtefact, subject_name: str
+) -> tuple[list[dict[str, Any]], bool]:
+    """predicate.resources, and whether every descriptor carries a real SHA-256
+    (so the OMS root can be computed from them)."""
+    resources: list[dict[str, Any]] = []
+    if signed.manifest is not None:
+        for entry in signed.manifest.entries:
+            descriptor: dict[str, Any] = {
+                "name": entry.path,
+                "digest": entry.digests[OMS_DIGEST_ALGORITHM],
+                "algorithm": OMS_DIGEST_ALGORITHM,
+            }
+            # resource_descriptor permits extra properties, so the SHA-3 digest
+            # rides alongside rather than replacing the required one.
+            if signed.digest_algorithm in entry.digests:
+                descriptor["digestSha3_256"] = entry.digests[signed.digest_algorithm]
+            resources.append(descriptor)
+        return resources, True
+
+    if signed.file_sha256 is not None:
+        # model_signing names a single file "." (its path relative to itself)
+        # and compares resources by name and SHA-256.
+        resources.append({
+            "name": ".",
+            "digest": signed.file_sha256,
+            "algorithm": OMS_DIGEST_ALGORITHM,
+            "digestSha3_256": signed.digest,
+        })
+        return resources, True
+
+    # No file SHA-256 known (an artefact assembled without sign()): the
+    # pre-limit-2 descriptor, unchanged. Not verifiable by stock model_signing.
+    resources.append({
+        "name": subject_name,
+        "digest": signed.digest,
+        "algorithm": OMS_DIGEST_ALGORITHM,
+        "digestSha3_256": signed.digest,
+    })
+    return resources, False
+
+
 def build_statement(
     signed: SignedArtefact,
     subject_name: str,
     include_entropy_attestation: bool = True,
 ) -> dict[str, Any]:
     """The in-toto Statement that both signatures cover."""
-    digest_set: dict[str, str] = {}
-    if signed.manifest is not None:
-        # OMS requires a sha256 entry. The manifest computed both.
-        # `excluded` must be passed here too: omitting it would produce a
-        # sha256 digest over a different construction from the sha3-256 one,
-        # so the two entries in the digest set would not describe the same tree.
-        from .digest import manifest_digest
+    resources, oms_digests = _oms_resources(signed, subject_name)
 
-        digest_set[OMS_DIGEST_ALGORITHM] = manifest_digest(
-            signed.manifest.entries, OMS_DIGEST_ALGORITHM,
-            signed.manifest.excluded)
+    digest_set: dict[str, str] = {}
+    if oms_digests:
+        # OMS requires subject.digest["sha256"] to be ITS root: SHA-256 over
+        # the raw bytes of each resource's sha256 digest, in predicate order
+        # (model_signing recomputes and compares it). qknot's own digest goes
+        # in its own slot below and is what the binding commits to. When the
+        # signing digest is itself sha256, that slot is the same key and
+        # qknot's value wins: such bundles are out of OMS scope
+        # (docs/OMS-COMPATIBILITY.md).
+        digest_set[OMS_DIGEST_ALGORITHM] = oms_root_digest(resources)
     digest_set[signed.digest_algorithm] = signed.digest
 
     subject: dict[str, Any] = {
@@ -124,27 +179,6 @@ def build_statement(
                 "digest, so adding or repointing one invalidates the signature."
             ),
         }
-
-    resources = []
-    if signed.manifest is not None:
-        for entry in signed.manifest.entries:
-            descriptor: dict[str, Any] = {
-                "name": entry.path,
-                "digest": entry.digests[OMS_DIGEST_ALGORITHM],
-                "algorithm": OMS_DIGEST_ALGORITHM,
-            }
-            # resource_descriptor permits extra properties, so the SHA-3 digest
-            # rides alongside rather than replacing the required one.
-            if signed.digest_algorithm in entry.digests:
-                descriptor["digestSha3_256"] = entry.digests[signed.digest_algorithm]
-            resources.append(descriptor)
-    else:
-        resources.append({
-            "name": subject_name,
-            "digest": digest_set.get(OMS_DIGEST_ALGORITHM, signed.digest),
-            "algorithm": OMS_DIGEST_ALGORITHM,
-            "digestSha3_256": signed.digest,
-        })
 
     return {
         "_type": IN_TOTO_STATEMENT_TYPE,
@@ -212,12 +246,53 @@ def build_bundle(
 
     return {
         "mediaType": SIGSTORE_BUNDLE_MEDIA_TYPE,
+        "verificationMaterial": _verification_material(signed),
         "dsseEnvelope": {
             "payload": _b64(payload),
             "payloadType": DSSE_PAYLOAD_TYPE,
             "signatures": signatures,
         },
     }
+
+
+def _verification_material(signed: SignedArtefact) -> dict[str, Any]:
+    """Sigstore key-mode verificationMaterial, as OMS key signing writes it.
+
+    The hint names the key behind signatures[0] (the first algorithm in the
+    binding's sorted order, which is the signature stock OMS verifiers check):
+    hex SHA-256 of its PEM SubjectPublicKeyInfo for ECDSA P-256 and Ed25519,
+    which is what model_signing compares against the verifier's key; for any
+    other key type, hex SHA-256 of the raw public key bytes in
+    signerPublicKeys.
+
+    This sits OUTSIDE the DSSE payload, so no signature covers it -- the same
+    as stock OMS. qknot never reads it.
+    """
+    algorithm = next((a for a in signed.binding.algorithms
+                      if a in signed.public_keys), None)
+    if algorithm is None:
+        return {"publicKey": {}, "tlogEntries": []}
+    raw = signed.public_keys[algorithm]
+    material = _spki_pem(algorithm, raw) or raw
+    return {"publicKey": {"hint": hashlib.sha256(material).hexdigest()},
+            "tlogEntries": []}
+
+
+def _spki_pem(algorithm: str, public_key: bytes) -> bytes | None:
+    from cryptography.hazmat.primitives import serialization
+
+    if algorithm == "ecdsa-p256":
+        key = serialization.load_der_public_key(public_key)  # SPKI DER
+    elif algorithm == "ed25519":
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+            Ed25519PublicKey,
+        )
+
+        key = Ed25519PublicKey.from_public_bytes(public_key)
+    else:
+        return None
+    return key.public_bytes(serialization.Encoding.PEM,
+                            serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
 def parse_bundle(bundle: dict[str, Any]) -> SignedArtefact:

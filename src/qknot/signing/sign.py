@@ -193,6 +193,9 @@ class SignedArtefact:
     entropy_attestation: Any | None = None
     backend_info: dict[str, dict[str, Any]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    # SHA-256 of a single-file (or bytes) artefact, for the OMS resource
+    # descriptor. Set at signing time; None for directories and parsed bundles.
+    file_sha256: str | None = None
 
     @property
     def signed_bytes(self) -> bytes:
@@ -326,12 +329,22 @@ def sign(
         check_exposure(backend, exposure)
         backends[algorithm] = backend
 
+    file_sha256: str | None = None
     if isinstance(target, (bytes, bytearray)):
         from .digest import digest_bytes
 
         digest, manifest = digest_bytes(bytes(target), digest_algorithm), None
+        file_sha256 = (digest if digest_algorithm == "sha256"
+                       else digest_bytes(bytes(target), "sha256"))
     else:
         digest, manifest = digest_artefact(Path(target), digest_algorithm)
+        if manifest is None:
+            from .digest import digest_file
+
+            # OMS describes a single file by its SHA-256; qknot's own digest
+            # (default SHA3-256) is unchanged and still what the binding uses.
+            file_sha256 = (digest if digest_algorithm == "sha256"
+                           else digest_file(Path(target), "sha256"))
 
     binding = build_binding(
         algorithms=list(keys.suite), digest=digest,
@@ -380,6 +393,7 @@ def sign(
         entropy_attestation=keys.entropy_attestation,
         backend_info=backend_info,
         notes=notes,
+        file_sha256=file_sha256,
     )
     statement = build_statement(provisional, subject_name)
     payload = json.dumps(statement, sort_keys=True, separators=(",", ":")).encode()
@@ -519,8 +533,9 @@ def verify(
     warnings = _verification_warnings(mode, checked, unchecked)
     warnings.extend(m for m in temporal.messages() if not m.startswith("[info]"))
 
-    return {
+    report: dict[str, Any] = {
         "verified": True,
+        "status": "full",
         "mode": mode.value,
         "algorithms_checked": sorted(checked),
         "algorithms_present_but_unchecked": unchecked,
@@ -537,6 +552,28 @@ def verify(
         "signed_claims": _signed_claims(signed),
         "warnings": warnings,
     }
+
+    # Partial: the mode checked fewer algorithms than the SIGNED binding
+    # declares. Decided from the binding, never from the signatures present,
+    # so a stripped partner still counts. `verified` stays True (the checked
+    # signatures are valid); the label says that is not the whole story.
+    declared_not_checked = sorted(set(signed.binding.algorithms) - set(checked))
+    if mode is not VerifyMode.STRICT and declared_not_checked:
+        report["status"] = "partial"
+        report["summary"] = _PARTIAL_SUMMARIES[mode]
+        report["algorithms_declared_not_checked"] = declared_not_checked
+    return report
+
+
+_PARTIAL_SUMMARIES = {
+    VerifyMode.CLASSICAL: (
+        "classical signature valid, binding not enforced, PQ signature not checked"
+    ),
+    VerifyMode.PQC: (
+        "post-quantum signature valid, binding not enforced, classical "
+        "signature not checked"
+    ),
+}
 
 
 def _check_payload_agrees_with_binding(signed: SignedArtefact) -> None:

@@ -145,8 +145,10 @@ bytes**.
 
 The more useful comparison is the third row: **the hybrid costs only 0.31 ms
 more than ML-DSA alone**, and exactly 64 bytes more. Once you are paying for a
-post-quantum signature, the Ed25519 half — and therefore backward compatibility
-with every verifier that exists today — is essentially free. That is the
+post-quantum signature, the Ed25519 half — and therefore compatibility with
+classical verifiers that support Ed25519 — is essentially free. Stock
+`model_signing` cannot verify the default Ed25519 suite; it accepts qknot's
+ECDSA P-256 suites instead (see [OMS-COMPATIBILITY.md](OMS-COMPATIBILITY.md)). That is the
 strongest practical argument for the hybrid over a straight ML-DSA migration.
 
 ### The result replicates across parameter sets
